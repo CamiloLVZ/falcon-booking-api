@@ -2,9 +2,12 @@ package com.falcon.booking.feature.checkIn.service;
 
 import com.falcon.booking.common.enums.PassengerReservationStatus;
 import com.falcon.booking.common.enums.SeatClass;
+import com.falcon.booking.feature.boarding.service.BoardingEmailService;
+import com.falcon.booking.feature.boarding.service.BoardingPassCreationService;
 import com.falcon.booking.feature.checkIn.exception.InvalidCheckInPassengerReservationStatusException;
 import com.falcon.booking.feature.checkIn.exception.SeatNumberAlreadyTakenException;
 import com.falcon.booking.feature.checkIn.exception.SeatNumberOutOfRangeException;
+import com.falcon.booking.feature.flight.service.FlightQueryService;
 import com.falcon.booking.feature.passenger.service.PassengerService;
 import com.falcon.booking.feature.reservation.dto.ResponsePassengerReservationDto;
 import com.falcon.booking.feature.reservation.exception.FlightCapacityExceededException;
@@ -12,6 +15,7 @@ import com.falcon.booking.feature.reservation.exception.PassengerNotFoundInReser
 import com.falcon.booking.feature.reservation.mapper.PassengerReservationMapper;
 import com.falcon.booking.feature.reservation.service.ReservationAccessService;
 import com.falcon.booking.feature.reservation.service.ReservationQueryService;
+import com.falcon.booking.persistence.entity.BoardingPassEntity;
 import com.falcon.booking.persistence.entity.FlightEntity;
 import com.falcon.booking.persistence.entity.PassengerEntity;
 import com.falcon.booking.persistence.entity.PassengerReservationEntity;
@@ -20,6 +24,8 @@ import com.falcon.booking.persistence.repository.PassengerReservationRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.List;
 import java.util.Set;
@@ -34,27 +40,54 @@ public class CheckInService {
     private final ReservationQueryService reservationQueryService;
     private final ReservationAccessService reservationAccessService;
     private final PassengerReservationRepository passengerReservationRepository;
+    private final FlightQueryService flightQueryService;
+    private final BoardingPassCreationService boardingPassCreationService;
+    private final BoardingEmailService boardingEmailService;
+
     public CheckInService(PassengerService passengerService,
                           PassengerReservationMapper passengerReservationMapper,
                           ReservationQueryService reservationQueryService,
                           ReservationAccessService reservationAccessService,
-                          PassengerReservationRepository passengerReservationRepository) {
+                          PassengerReservationRepository passengerReservationRepository,
+                          FlightQueryService flightQueryService,
+                          BoardingPassCreationService boardingPassCreationService,
+                          BoardingEmailService boardingEmailService) {
         this.passengerService = passengerService;
         this.passengerReservationMapper = passengerReservationMapper;
         this.reservationQueryService = reservationQueryService;
         this.reservationAccessService = reservationAccessService;
         this.passengerReservationRepository = passengerReservationRepository;
+        this.flightQueryService = flightQueryService;
+        this.boardingPassCreationService = boardingPassCreationService;
+        this.boardingEmailService = boardingEmailService;
     }
 
     @Transactional
     public ResponsePassengerReservationDto checkInByIdentificationNumber(String reservationNumber, String contactEmail, String identificationNumber, String countryIsoCode, Integer seatNumber) {
         reservationAccessService.getReservationByNumberAndContactEmail(reservationNumber, contactEmail);
         PassengerEntity passenger = passengerService.getPassengerEntityByIdentificationNumber(identificationNumber, countryIsoCode);
-        return passengerReservationMapper.toResponseDto(checkIn(reservationNumber, passenger, seatNumber));
+        PassengerReservationEntity checkedInPassenger = checkIn(reservationNumber, passenger, seatNumber);
+        BoardingPassEntity boardingPass = boardingPassCreationService.createBoardingPass(checkedInPassenger.getId());
+        boardingPass.markAsEmailed();
+
+        Long passengerReservationId = checkedInPassenger.getId();
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    boardingEmailService.generateAndSendBoardingPassEmail(passengerReservationId);
+                }
+            });
+        } else {
+            boardingEmailService.generateAndSendBoardingPassEmail(passengerReservationId);
+        }
+
+        return passengerReservationMapper.toResponseDto(checkedInPassenger);
     }
 
     public PassengerReservationEntity checkIn(String reservationNumber, PassengerEntity passenger, Integer seatNumber) {
         ReservationEntity reservationEntity = reservationQueryService.getReservationEntityByNumber(reservationNumber);
+        FlightEntity flight = flightQueryService.getFlightEntityWithLock(reservationEntity.getFlight().getId());
 
         PassengerReservationEntity passengerReservation = reservationEntity.getPassengerReservations().stream()
                 .filter(pr -> pr.getPassenger().equals(passenger))
@@ -64,9 +97,9 @@ public class CheckInService {
 
         checkPassengerReservationIsReserved(passengerReservation);
 
-        List<PassengerReservationEntity> allReservations = passengerReservationRepository.findAllByFlight(reservationEntity.getFlight());
+        List<PassengerReservationEntity> allReservations = passengerReservationRepository.findAllByFlight(flight);
 
-        Integer finalSeat = validateOrGenerateSeatNumber(seatNumber, reservationEntity.getFlight(), passengerReservation.getSeatClass(), allReservations);
+        Integer finalSeat = validateOrGenerateSeatNumber(seatNumber, flight, passengerReservation.getSeatClass(), allReservations);
         log.info("Passenger with id: {} has checked in for reservation {}", passenger.getId(), reservationEntity.getNumber());
         return reservationEntity.checkInPassenger(passenger, finalSeat);
     }

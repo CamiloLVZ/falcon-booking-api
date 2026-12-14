@@ -4,9 +4,14 @@ import com.falcon.booking.common.exception.DateToBeforeDateFromException;
 import com.falcon.booking.common.exception.InvalidSearchCriteriaException;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -17,8 +22,10 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.servlet.NoHandlerFoundException;
 
 import java.util.List;
+import java.util.Locale;
 
 @RestControllerAdvice
+@Order(Ordered.LOWEST_PRECEDENCE)
 @Slf4j
 public class GlobalExceptionHandler {
 
@@ -99,5 +106,29 @@ public class GlobalExceptionHandler {
         Error error = new Error("method-not-supported", exception.getMessage());
         log.warn(error.message());
         return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).body(error);
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<Error> handleException(DataIntegrityViolationException exception) {
+        Throwable mostSpecific = exception.getMostSpecificCause();
+        String message = mostSpecific != null ? mostSpecific.getMessage() : exception.getMessage();
+        if (message != null && message.toLowerCase(Locale.ROOT).contains("ux_seat_flight_active")) {
+            log.warn("Seat conflict detected: {}", message);
+            Error error = new Error("seat-already-taken", "The selected seat is already taken for this flight.");
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(error);
+        }
+        log.warn("Data integrity violation: {}", message);
+        Error error = new Error("data-integrity-violation", "The operation could not be completed due to a data conflict.");
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(error);
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<Error> handleException(Exception exception) throws Exception {
+        if (exception instanceof AccessDeniedException || exception instanceof AuthenticationException) {
+            throw exception;
+        }
+        log.error("Unexpected error occurred", exception);
+        Error error = new Error("internal-server-error", "An unexpected error occurred. Please try again later.");
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(error);
     }
 }

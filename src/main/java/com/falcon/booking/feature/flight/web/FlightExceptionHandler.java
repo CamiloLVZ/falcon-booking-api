@@ -6,12 +6,15 @@ import com.falcon.booking.feature.flightGeneration.exception.FlightGenerationAlr
 import com.falcon.booking.feature.flightGeneration.exception.FlightGenerationNotFoundException;
 import com.falcon.booking.feature.flightGeneration.exception.FlightGenerationPartialFailureException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice
+@Order(Ordered.HIGHEST_PRECEDENCE)
 @Slf4j
 public class FlightExceptionHandler {
 
