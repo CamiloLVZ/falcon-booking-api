@@ -247,4 +247,38 @@ class BoardingServiceTest {
                 () -> boardingService.generatePdf(10L)
         );
     }
+
+    @DisplayName("Should validate guest access when contact email matches ignoring case and spaces")
+    @Test
+    void shouldValidateGuestAccess_whenContactEmailMatches() {
+        PassengerReservationEntity pr = buildPassengerReservation();
+        when(passengerReservationRepository.findById(10L)).thenReturn(Optional.of(pr));
+
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+                () -> boardingService.validateGuestAccess(10L, "  " + pr.getReservation().getContactEmail().toUpperCase() + " ")
+        );
+    }
+
+    @DisplayName("Should throw InvalidReservationAccessException when guest contact email does not match")
+    @Test
+    void shouldThrowInvalidReservationAccessException_whenGuestEmailDoesNotMatch() {
+        PassengerReservationEntity pr = buildPassengerReservation();
+        when(passengerReservationRepository.findById(10L)).thenReturn(Optional.of(pr));
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                com.falcon.booking.feature.reservation.exception.InvalidReservationAccessException.class,
+                () -> boardingService.validateGuestAccess(10L, "other@test.com")
+        );
+    }
+
+    @DisplayName("Should throw InvalidReservationAccessException when passenger reservation does not exist for guest")
+    @Test
+    void shouldThrowInvalidReservationAccessException_whenPassengerReservationNotFoundForGuest() {
+        when(passengerReservationRepository.findById(99L)).thenReturn(Optional.empty());
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                com.falcon.booking.feature.reservation.exception.InvalidReservationAccessException.class,
+                () -> boardingService.validateGuestAccess(99L, "guest@test.com")
+        );
+    }
 }

@@ -1,6 +1,10 @@
 package com.falcon.booking.integration;
 
 import com.falcon.booking.common.enums.*;
+import com.falcon.booking.feature.auth.dto.CreateUserDto;
+import com.falcon.booking.feature.auth.dto.LoginRequestDto;
+import com.falcon.booking.feature.auth.dto.LoginResponseDto;
+import com.falcon.booking.feature.auth.service.UserService;
 import com.falcon.booking.feature.boarding.dto.BoardingPassValidationResponseDto;
 import com.falcon.booking.feature.checkIn.dto.CheckInRequestDto;
 import com.falcon.booking.feature.passenger.dto.AddPassengerDto;
@@ -14,6 +18,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -41,6 +47,7 @@ class CheckInIT extends BaseIntegrationTest {
     @Autowired private FlightRepository flightRepository;
     @Autowired private BoardingPassRepository boardingPassRepository;
     @Autowired private PassengerReservationRepository passengerReservationRepository;
+    @Autowired private UserService userService;
 
     private Long flightId;
     private String reservationNumber;
@@ -162,8 +169,20 @@ class CheckInIT extends BaseIntegrationTest {
 
         UUID qrToken = bpOpt.orElseThrow().getQrToken();
 
-        ResponseEntity<BoardingPassValidationResponseDto> validationResponse = restTemplate.getForEntity(
-                baseUrl() + "/v1/boarding-passes/{qrToken}", BoardingPassValidationResponseDto.class, qrToken);
+        userService.createAdminIfNotExists(new CreateUserDto("admin-checkin-it@falcon.com", "admin123"));
+        ResponseEntity<LoginResponseDto> loginResponse = restTemplate.postForEntity(
+                baseUrl() + "/v1/auth/login",
+                new LoginRequestDto("admin-checkin-it@falcon.com", "admin123"),
+                LoginResponseDto.class);
+        HttpHeaders adminHeaders = new HttpHeaders();
+        adminHeaders.setBearerAuth(loginResponse.getBody().accessToken());
+
+        ResponseEntity<BoardingPassValidationResponseDto> validationResponse = restTemplate.exchange(
+                baseUrl() + "/v1/boarding-passes/{qrToken}",
+                HttpMethod.GET,
+                new HttpEntity<>(adminHeaders),
+                BoardingPassValidationResponseDto.class,
+                qrToken);
 
         assertThat(validationResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(validationResponse.getBody()).isNotNull();
@@ -173,7 +192,7 @@ class CheckInIT extends BaseIntegrationTest {
         ResponseEntity<String> boardResponse = restTemplate.exchange(
                 baseUrl() + "/v1/boarding-passes/board/{qrToken}",
                 HttpMethod.PATCH,
-                null,
+                new HttpEntity<>(adminHeaders),
                 String.class,
                 qrToken);
 
