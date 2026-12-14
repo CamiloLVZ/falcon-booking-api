@@ -5,9 +5,11 @@ import com.falcon.booking.common.exception.InvalidSearchCriteriaException;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.BindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -20,6 +22,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 
@@ -112,5 +115,45 @@ class GlobalExceptionHandlerTest {
         ResponseEntity<Error> response = handler.handleException(exception);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.METHOD_NOT_ALLOWED);
         assertThat(response.getBody().type()).isEqualTo("method-not-supported");
+    }
+
+    @Test
+    void shouldHandleDataIntegrityViolation_seatConflict() {
+        var cause = new RuntimeException("ERROR: duplicate key value violates unique constraint \"ux_seat_flight_active\"");
+        var exception = new DataIntegrityViolationException("could not execute statement", cause);
+
+        ResponseEntity<Error> response = handler.handleException(exception);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody().type()).isEqualTo("seat-already-taken");
+    }
+
+    @Test
+    void shouldHandleDataIntegrityViolation_genericConflict() {
+        var exception = new DataIntegrityViolationException("generic constraint error");
+
+        ResponseEntity<Error> response = handler.handleException(exception);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody().type()).isEqualTo("data-integrity-violation");
+    }
+
+    @Test
+    void shouldHandleGenericException_returning500WithoutStacktrace() throws Exception {
+        var exception = new RuntimeException("sensitive internal SQL details");
+
+        ResponseEntity<Error> response = handler.handleException(exception);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        assertThat(response.getBody().type()).isEqualTo("internal-server-error");
+        assertThat(response.getBody().message()).doesNotContain("sensitive internal SQL details");
+    }
+
+    @Test
+    void shouldRethrowAccessDeniedException() {
+        var exception = new AccessDeniedException("Access denied");
+
+        assertThatThrownBy(() -> handler.handleException(exception))
+                .isSameAs(exception);
     }
 }
