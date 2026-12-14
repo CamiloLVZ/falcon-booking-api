@@ -11,6 +11,7 @@ import com.falcon.booking.feature.reservation.service.ReservationAccessService;
 import com.falcon.booking.feature.reservation.service.ReservationCommandService;
 import com.falcon.booking.feature.reservation.service.ReservationQueryService;
 import com.falcon.booking.persistence.entity.UserEntity;
+import com.falcon.booking.security.evaluator.ReservationSecurityEvaluator;
 import com.falcon.booking.security.jwt.JwtPayload;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -28,6 +29,7 @@ import jakarta.validation.constraints.Size;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.validation.annotation.Validated;
@@ -42,16 +44,19 @@ public class ReservationController {
     private final ReservationCommandService reservationCommandService;
     private final ReservationAccessService reservationAccessService;
     private final UserService userService;
+    private final ReservationSecurityEvaluator reservationSecurityEvaluator;
 
     @Autowired
     public ReservationController(ReservationQueryService reservationQueryService,
                                  ReservationCommandService reservationCommandService,
                                  ReservationAccessService reservationAccessService,
-                                 UserService userService) {
+                                 UserService userService,
+                                 ReservationSecurityEvaluator reservationSecurityEvaluator) {
         this.reservationQueryService = reservationQueryService;
         this.reservationCommandService = reservationCommandService;
         this.reservationAccessService = reservationAccessService;
         this.userService = userService;
+        this.reservationSecurityEvaluator = reservationSecurityEvaluator;
     }
 
     @Operation(summary = "Get a reservation by number",
@@ -60,6 +65,8 @@ public class ReservationController {
             @ApiResponse(responseCode = "200", description = "Reservation retrieved successfully",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = ResponseReservationDto.class))),
             @ApiResponse(responseCode = "400", description = "Error by invalid reservation number format",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = Error.class))),
+            @ApiResponse(responseCode = "403", description = "Access denied for authenticated user",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = Error.class))),
             @ApiResponse(responseCode = "404", description = "Reservation not found or contact email is invalid",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = Error.class)))
@@ -72,7 +79,11 @@ public class ReservationController {
                                                                  @Parameter(description = "Required for guests: contact email associated with the reservation", example = "contact@example.com")
                                                                  String contactEmail,
                                                                  Authentication authentication) {
-        if (!isAuthenticated(authentication)) {
+        if (isAuthenticated(authentication)) {
+            if (!reservationSecurityEvaluator.isReservationOwnerOrAdmin(reservationNumber, authentication)) {
+                throw new AccessDeniedException("Access denied");
+            }
+        } else {
             if (contactEmail == null || contactEmail.isBlank()) {
                 throw new InvalidReservationAccessException();
             }

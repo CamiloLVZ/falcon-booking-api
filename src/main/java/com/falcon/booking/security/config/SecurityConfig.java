@@ -55,10 +55,21 @@ public class SecurityConfig {
                         // MY RESERVATIONS
                         .requestMatchers(HttpMethod.GET, "/v1/reservations/me").hasAnyRole("CLIENT", "ADMIN")
 
-                        //RESERVATIONS, CHECK-IN, BOARDING
-                        .requestMatchers("/v1/reservations", "/v1/reservations/**").permitAll()
+                        // RESERVATIONS
+                        .requestMatchers(HttpMethod.GET, "/v1/reservations/flight/*").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/v1/reservations/*/with-details").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/v1/reservations/*").permitAll()
+                        .requestMatchers(HttpMethod.PATCH, "/v1/reservations/*/cancel").permitAll()
+                        .requestMatchers(HttpMethod.PATCH, "/v1/reservations/*/cancel/passenger").permitAll()
+                        .requestMatchers(HttpMethod.PATCH, "/v1/reservations/*/cancel/passenger/*").permitAll()
+
+                        // CHECK-IN
                         .requestMatchers("/v1/check-in", "/v1/check-in/**").permitAll()
-                        .requestMatchers("/v1/boarding-passes", "/v1/boarding-passes/**").permitAll()
+
+                        // BOARDING PASSES
+                        .requestMatchers(HttpMethod.GET, "/v1/boarding-passes/*/download").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/v1/boarding-passes/*").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PATCH, "/v1/boarding-passes/board/*").hasRole("ADMIN")
 
                         //PAYMENTS
                         .requestMatchers("/v1/payments", "/v1/payments/**").permitAll()

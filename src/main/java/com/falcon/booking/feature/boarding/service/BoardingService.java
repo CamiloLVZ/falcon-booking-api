@@ -4,6 +4,7 @@ import com.falcon.booking.common.enums.PassengerReservationStatus;
 import com.falcon.booking.feature.boarding.dto.BoardingPassValidationResponseDto;
 import com.falcon.booking.feature.boarding.exception.BoardingPassNotFoundException;
 import com.falcon.booking.feature.boarding.pdf.BoardingPassPdfGenerator;
+import com.falcon.booking.feature.reservation.exception.InvalidReservationAccessException;
 import com.falcon.booking.feature.reservation.exception.PassengerReservationNotFoundException;
 import com.falcon.booking.persistence.entity.*;
 import com.falcon.booking.persistence.repository.BoardingPassRepository;
@@ -50,6 +51,17 @@ public class BoardingService {
             log.info("Boarding pass successfully issued and emailed for PassengerReservationId: {}", passengerReservationId);
         } catch (Exception e) {
             log.error("Failed to generate and send boarding pass for PassengerReservationId: {}", passengerReservationId, e);
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public void validateGuestAccess(Long passengerReservationId, String contactEmail) {
+        PassengerReservationEntity passengerReservation = passengerReservationRepository.findById(passengerReservationId)
+                .orElseThrow(InvalidReservationAccessException::new);
+
+        String reservationEmail = passengerReservation.getReservation().getContactEmail();
+        if (reservationEmail == null || !reservationEmail.equalsIgnoreCase(contactEmail.trim())) {
+            throw new InvalidReservationAccessException();
         }
     }
 

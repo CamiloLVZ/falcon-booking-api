@@ -1,7 +1,10 @@
 package com.falcon.booking.security.evaluator;
 
+import com.falcon.booking.common.enums.SeatClass;
+import com.falcon.booking.persistence.entity.PassengerReservationEntity;
 import com.falcon.booking.persistence.entity.ReservationEntity;
 import com.falcon.booking.persistence.entity.UserEntity;
+import com.falcon.booking.persistence.repository.PassengerReservationRepository;
 import com.falcon.booking.persistence.repository.ReservationRepository;
 import com.falcon.booking.security.jwt.JwtPayload;
 import org.junit.jupiter.api.DisplayName;
@@ -26,6 +29,9 @@ class ReservationSecurityEvaluatorTest {
 
     @Mock
     private ReservationRepository reservationRepository;
+
+    @Mock
+    private PassengerReservationRepository passengerReservationRepository;
 
     @InjectMocks
     private ReservationSecurityEvaluator evaluator;
@@ -123,6 +129,64 @@ class ReservationSecurityEvaluatorTest {
         given(reservationRepository.findByNumber("ABC123")).willReturn(Optional.of(reservation));
 
         boolean result = evaluator.isReservationOwnerOrAdmin("ABC123", authentication);
+
+        assertThat(result).isFalse();
+    }
+
+    @DisplayName("Should return true for passenger reservation when user is admin")
+    @Test
+    void shouldReturnTrue_isPassengerReservationOwnerOrAdmin_whenUserIsAdmin() {
+        boolean result = evaluator.isPassengerReservationOwnerOrAdmin(10L, createAdminAuthentication());
+
+        assertThat(result).isTrue();
+    }
+
+    @DisplayName("Should return true for passenger reservation when user owns reservation")
+    @Test
+    void shouldReturnTrue_isPassengerReservationOwnerOrAdmin_whenUserOwnsReservation() {
+        UserEntity user = new UserEntity();
+        user.setId(1L);
+        ReservationEntity reservation = new ReservationEntity("ABC123", null, "mail@test.com", Instant.now());
+        reservation.setUser(user);
+        PassengerReservationEntity pr = new PassengerReservationEntity(null, reservation, 1, SeatClass.ECONOMY);
+
+        given(passengerReservationRepository.findById(10L)).willReturn(Optional.of(pr));
+
+        boolean result = evaluator.isPassengerReservationOwnerOrAdmin(10L, createClientAuthentication(1L));
+
+        assertThat(result).isTrue();
+    }
+
+    @DisplayName("Should return false for passenger reservation when user is not owner")
+    @Test
+    void shouldReturnFalse_isPassengerReservationOwnerOrAdmin_whenUserIsNotOwner() {
+        UserEntity user = new UserEntity();
+        user.setId(1L);
+        ReservationEntity reservation = new ReservationEntity("ABC123", null, "mail@test.com", Instant.now());
+        reservation.setUser(user);
+        PassengerReservationEntity pr = new PassengerReservationEntity(null, reservation, 1, SeatClass.ECONOMY);
+
+        given(passengerReservationRepository.findById(10L)).willReturn(Optional.of(pr));
+
+        boolean result = evaluator.isPassengerReservationOwnerOrAdmin(10L, createClientAuthentication(2L));
+
+        assertThat(result).isFalse();
+    }
+
+    @DisplayName("Should return true for passenger reservation when not found")
+    @Test
+    void shouldReturnTrue_isPassengerReservationOwnerOrAdmin_whenNotFound() {
+        given(passengerReservationRepository.findById(99L)).willReturn(Optional.empty());
+
+        boolean result = evaluator.isPassengerReservationOwnerOrAdmin(99L, createClientAuthentication(1L));
+
+        assertThat(result).isTrue();
+    }
+
+    @DisplayName("Should return false for passenger reservation when authentication is null")
+    @Test
+    void shouldReturnFalse_isPassengerReservationOwnerOrAdmin_whenAuthIsNull() {
+        boolean result = evaluator.isPassengerReservationOwnerOrAdmin(10L, null);
 
         assertThat(result).isFalse();
     }

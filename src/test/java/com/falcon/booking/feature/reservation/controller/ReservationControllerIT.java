@@ -12,6 +12,12 @@ import com.falcon.booking.feature.reservation.exception.ReservationNotFoundExcep
 import com.falcon.booking.feature.reservation.service.ReservationAccessService;
 import com.falcon.booking.feature.reservation.service.ReservationCommandService;
 import com.falcon.booking.feature.reservation.service.ReservationQueryService;
+import com.falcon.booking.persistence.entity.ReservationEntity;
+import com.falcon.booking.persistence.entity.UserEntity;
+import com.falcon.booking.persistence.repository.PassengerReservationRepository;
+import com.falcon.booking.persistence.repository.ReservationRepository;
+import com.falcon.booking.security.config.SecurityConfig;
+import com.falcon.booking.security.evaluator.ReservationSecurityEvaluator;
 import com.falcon.booking.security.jwt.JwtPayload;
 import com.falcon.booking.security.jwt.JwtUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -19,14 +25,15 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -37,6 +44,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -51,8 +59,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WithMockUser(roles = "ADMIN")
 @WebMvcTest(ReservationController.class)
+@Import({SecurityConfig.class, ReservationSecurityEvaluator.class})
 class ReservationControllerIT {
 
     @Autowired
@@ -73,8 +81,29 @@ class ReservationControllerIT {
     @MockitoBean
     private UserService userService;
 
+    @MockitoBean
+    private ReservationRepository reservationRepository;
+
+    @MockitoBean
+    private PassengerReservationRepository passengerReservationRepository;
+
+    @Autowired
+    private ReservationSecurityEvaluator reservationSecurityEvaluator;
+
     @Autowired
     private ObjectMapper objectMapper;
+
+    private Authentication adminAuth() {
+        JwtPayload payload = new JwtPayload(99L, "admin@test.com", List.of("ADMIN"));
+        return new UsernamePasswordAuthenticationToken(
+                payload, null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
+    }
+
+    private Authentication clientAuth(Long userId, String email) {
+        JwtPayload payload = new JwtPayload(userId, email, List.of("CLIENT"));
+        return new UsernamePasswordAuthenticationToken(
+                payload, null, List.of(new SimpleGrantedAuthority("ROLE_CLIENT")));
+    }
 
     private ResponseReservationDto createResponseReservationDto(String number, ReservationStatus status) {
         ResponseFlightDto flight = new ResponseFlightDto(
@@ -112,24 +141,86 @@ class ReservationControllerIT {
         );
     }
 
-    @DisplayName("Should return 200 OK and reservation by number")
+    @DisplayName("Should return 200 OK and reservation by number for ADMIN")
     @Test
     void shouldReturn200_getReservationByNumber() throws Exception {
         ResponseReservationDto dto = createResponseReservationDto("ABC123", ReservationStatus.RESERVED);
         given(reservationQueryService.getReservationByNumber("ABC123")).willReturn(dto);
 
-        ResultActions response = mockMvc.perform(get("/v1/reservations/ABC123").accept(MediaType.APPLICATION_JSON));
+        ResultActions response = mockMvc.perform(get("/v1/reservations/ABC123")
+                .with(authentication(adminAuth()))
+                .accept(MediaType.APPLICATION_JSON));
 
         response.andExpect(status().isOk())
                 .andExpect(jsonPath("$.number").value("ABC123"))
                 .andExpect(jsonPath("$.status").value("RESERVED"));
     }
 
+    @DisplayName("Should return 200 OK when owner CLIENT gets their reservation by number")
+    @Test
+    void shouldReturn200_getReservationByNumber_ownerClient() throws Exception {
+        ResponseReservationDto dto = createResponseReservationDto("ABC123", ReservationStatus.RESERVED);
+        UserEntity owner = new UserEntity();
+        owner.setId(1L);
+        ReservationEntity entity = new ReservationEntity();
+        entity.setUser(owner);
+        given(reservationRepository.findByNumber("ABC123")).willReturn(Optional.of(entity));
+        given(reservationQueryService.getReservationByNumber("ABC123")).willReturn(dto);
+
+        ResultActions response = mockMvc.perform(get("/v1/reservations/ABC123")
+                .with(authentication(clientAuth(1L, "owner@test.com")))
+                .accept(MediaType.APPLICATION_JSON));
+
+        response.andExpect(status().isOk())
+                .andExpect(jsonPath("$.number").value("ABC123"));
+    }
+
+    @DisplayName("Should return 403 Forbidden when another CLIENT gets someone else's reservation by number")
+    @Test
+    void shouldReturn403_getReservationByNumber_otherClient() throws Exception {
+        UserEntity owner = new UserEntity();
+        owner.setId(1L);
+        ReservationEntity entity = new ReservationEntity();
+        entity.setUser(owner);
+        given(reservationRepository.findByNumber("ABC123")).willReturn(Optional.of(entity));
+
+        ResultActions response = mockMvc.perform(get("/v1/reservations/ABC123")
+                .with(authentication(clientAuth(2L, "other@test.com")))
+                .accept(MediaType.APPLICATION_JSON));
+
+        response.andExpect(status().isForbidden());
+    }
+
+    @DisplayName("Should return 200 OK when guest gets reservation with valid contact email")
+    @Test
+    void shouldReturn200_getReservationByNumber_guestWithContactEmail() throws Exception {
+        ResponseReservationDto dto = createResponseReservationDto("ABC123", ReservationStatus.RESERVED);
+        given(reservationQueryService.getReservationByNumber("ABC123")).willReturn(dto);
+
+        ResultActions response = mockMvc.perform(get("/v1/reservations/ABC123")
+                .param("contactEmail", "contact@test.com")
+                .accept(MediaType.APPLICATION_JSON));
+
+        response.andExpect(status().isOk())
+                .andExpect(jsonPath("$.number").value("ABC123"));
+        then(reservationAccessService).should().getReservationByNumberAndContactEmail("ABC123", "contact@test.com");
+    }
+
+    @DisplayName("Should return 404 when guest gets reservation without contact email")
+    @Test
+    void shouldReturn404_getReservationByNumber_guestWithoutContactEmail() throws Exception {
+        ResultActions response = mockMvc.perform(get("/v1/reservations/ABC123")
+                .accept(MediaType.APPLICATION_JSON));
+
+        response.andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.type").value("invalid-reservation-access"));
+    }
+
     @DisplayName("Should require contact email when a guest gets a complete reservation")
     @Test
     void shouldRequireContactEmail_getReservationByNumberForGuest() {
         ReservationController controller = new ReservationController(
-                reservationQueryService, reservationCommandService, reservationAccessService, userService);
+                reservationQueryService, reservationCommandService, reservationAccessService, userService, reservationSecurityEvaluator);
 
         assertThatThrownBy(() -> controller.getReservation("ABC123", null, null))
                 .isInstanceOf(InvalidReservationAccessException.class);
@@ -142,7 +233,7 @@ class ReservationControllerIT {
         given(reservationQueryService.getReservationByNumber("ABC123")).willReturn(dto);
 
         ReservationController controller = new ReservationController(
-                reservationQueryService, reservationCommandService, reservationAccessService, userService);
+                reservationQueryService, reservationCommandService, reservationAccessService, userService, reservationSecurityEvaluator);
         ResponseEntity<ResponseReservationDto> response = controller.getReservation("ABC123", "contact@test.com", null);
 
         assertThat(response.getBody()).isEqualTo(dto);
@@ -154,10 +245,33 @@ class ReservationControllerIT {
     void shouldReturn404_getReservationByNumber() throws Exception {
         given(reservationQueryService.getReservationByNumber("ABC123")).willThrow(new ReservationNotFoundException("ABC123"));
 
-        ResultActions response = mockMvc.perform(get("/v1/reservations/ABC123").accept(MediaType.APPLICATION_JSON));
+        ResultActions response = mockMvc.perform(get("/v1/reservations/ABC123")
+                .with(authentication(adminAuth()))
+                .accept(MediaType.APPLICATION_JSON));
 
         response.andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.type").value("reservation-does-not-exist"));
+    }
+
+    @DisplayName("Should return 401 when anonymous requests reservations by flight")
+    @Test
+    void shouldReturn401_getAllReservationsByFlight_anonymous() throws Exception {
+        mockMvc.perform(get("/v1/reservations/flight/10")
+                        .param("page", "0")
+                        .param("size", "10")
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @DisplayName("Should return 403 when CLIENT requests reservations by flight")
+    @Test
+    void shouldReturn403_getAllReservationsByFlight_client() throws Exception {
+        mockMvc.perform(get("/v1/reservations/flight/10")
+                        .with(authentication(clientAuth(1L, "client@test.com")))
+                        .param("page", "0")
+                        .param("size", "10")
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isForbidden());
     }
 
     @DisplayName("Should return 200 OK and paginated reservations by flight")
@@ -169,6 +283,7 @@ class ReservationControllerIT {
 
         ResultActions response = mockMvc.perform(
                 get("/v1/reservations/flight/10")
+                        .with(authentication(adminAuth()))
                         .param("page", "0")
                         .param("size", "10")
                         .accept(MediaType.APPLICATION_JSON));
@@ -311,13 +426,32 @@ class ReservationControllerIT {
                 .andExpect(jsonPath("$.content[0].status").value("RESERVED"));
     }
 
+    @DisplayName("Should return 401 when anonymous requests reservation details by id")
+    @Test
+    void shouldReturn401_getReservationWithDetails_anonymous() throws Exception {
+        mockMvc.perform(get("/v1/reservations/1/with-details")
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @DisplayName("Should return 403 when CLIENT requests reservation details by id")
+    @Test
+    void shouldReturn403_getReservationWithDetails_client() throws Exception {
+        mockMvc.perform(get("/v1/reservations/1/with-details")
+                        .with(authentication(clientAuth(1L, "client@test.com")))
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isForbidden());
+    }
+
     @DisplayName("Should return 200 OK and reservation details by id")
     @Test
     void shouldReturn200_getReservationWithDetails() throws Exception {
         ResponseReservationDto dto = createResponseReservationDto("ABC123", ReservationStatus.RESERVED);
         given(reservationQueryService.getReservationById(1L)).willReturn(dto);
 
-        ResultActions response = mockMvc.perform(get("/v1/reservations/1/with-details").accept(MediaType.APPLICATION_JSON));
+        ResultActions response = mockMvc.perform(get("/v1/reservations/1/with-details")
+                .with(authentication(adminAuth()))
+                .accept(MediaType.APPLICATION_JSON));
 
         response.andExpect(status().isOk())
                 .andExpect(jsonPath("$.number").value("ABC123"))
@@ -331,7 +465,9 @@ class ReservationControllerIT {
     void shouldReturn404_getReservationWithDetails() throws Exception {
         given(reservationQueryService.getReservationById(99L)).willThrow(new ReservationNotFoundException(99L));
 
-        ResultActions response = mockMvc.perform(get("/v1/reservations/99/with-details").accept(MediaType.APPLICATION_JSON));
+        ResultActions response = mockMvc.perform(get("/v1/reservations/99/with-details")
+                .with(authentication(adminAuth()))
+                .accept(MediaType.APPLICATION_JSON));
 
         response.andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.type").value("reservation-does-not-exist"));
