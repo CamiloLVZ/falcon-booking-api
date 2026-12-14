@@ -32,6 +32,10 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -197,5 +201,44 @@ class CheckInIT extends BaseIntegrationTest {
                 qrToken);
 
         assertThat(boardResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    @DisplayName("Should allow only one check-in when two passengers concurrently request the same seat")
+    void checkIn_ConcurrentSameSeat_ShouldAllowOnlyOne() throws Exception {
+        AddPassengerDto secondPassenger = new AddPassengerDto(
+                "Laura", "CheckIn", PassengerGender.F, "CO",
+                LocalDate.of(1992, 3, 20), "CI654321", "3011112222"
+        );
+        PaymentRequestDto secondPayment = new PaymentRequestDto(
+                flightId, "second-checkin@test.com", List.of(new PaymentPassengerDto(secondPassenger, SeatClass.ECONOMY)));
+        ResponseEntity<ResponsePaymentDto> secondPaymentResponse = restTemplate.postForEntity(
+                baseUrl() + "/v1/payments", secondPayment, ResponsePaymentDto.class);
+        String secondReservationNumber = secondPaymentResponse.getBody().reservationNumber();
+
+        Integer targetSeat = 10;
+        var req1 = new CheckInRequestDto(reservationNumber, contactEmail, identificationNumber, "CO", targetSeat);
+        var req2 = new CheckInRequestDto(secondReservationNumber, "second-checkin@test.com", secondPassenger.identificationNumber(), "CO", targetSeat);
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<HttpStatus> f1 = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                return (HttpStatus) restTemplate.postForEntity(baseUrl() + "/v1/check-in", req1, String.class).getStatusCode();
+            });
+            Future<HttpStatus> f2 = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                return (HttpStatus) restTemplate.postForEntity(baseUrl() + "/v1/check-in", req2, String.class).getStatusCode();
+            });
+
+            ready.await();
+            start.countDown();
+
+            List<HttpStatus> statuses = List.of(f1.get(), f2.get());
+            assertThat(statuses).containsExactlyInAnyOrder(HttpStatus.OK, HttpStatus.BAD_REQUEST);
+        }
     }
 }

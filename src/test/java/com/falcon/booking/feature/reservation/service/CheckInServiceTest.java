@@ -4,6 +4,8 @@ import com.falcon.booking.common.enums.FlightStatus;
 import com.falcon.booking.common.enums.PassengerGender;
 import com.falcon.booking.common.enums.PassengerReservationStatus;
 import com.falcon.booking.common.enums.SeatClass;
+import com.falcon.booking.feature.boarding.service.BoardingEmailService;
+import com.falcon.booking.feature.boarding.service.BoardingPassCreationService;
 import com.falcon.booking.feature.checkIn.exception.InvalidCheckInPassengerReservationStatusException;
 import com.falcon.booking.feature.checkIn.exception.SeatNumberOutOfRangeException;
 import com.falcon.booking.feature.checkIn.service.CheckInService;
@@ -16,6 +18,7 @@ import com.falcon.booking.persistence.repository.PassengerReservationRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -25,11 +28,13 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -48,6 +53,10 @@ public class CheckInServiceTest {
     private PassengerReservationRepository passengerReservationRepository;
     @Mock
     private FlightQueryService flightQueryService;
+    @Mock
+    private BoardingPassCreationService boardingPassCreationService;
+    @Mock
+    private BoardingEmailService boardingEmailService;
 
     @InjectMocks
     private CheckInService checkInService;
@@ -82,6 +91,7 @@ public class CheckInServiceTest {
     private ReservationEntity createReservationWithPassenger(PassengerEntity passenger, FlightEntity flight, SeatClass seatClass) {
         ReservationEntity reservation = new ReservationEntity("ABC123", flight, "contact@test.com", Instant.now());
         PassengerReservationEntity passengerReservation = new PassengerReservationEntity(passenger, reservation, null, seatClass);
+        ReflectionTestUtils.setField(passengerReservation, "id", 100L);
         reservation.getPassengerReservations().add(passengerReservation);
         return reservation;
     }
@@ -95,20 +105,33 @@ public class CheckInServiceTest {
         // Seat 25 is valid for economy (range 21-120)
         ResponsePassengerReservationDto response = new ResponsePassengerReservationDto(null, null, 25, null, SeatClass.ECONOMY, PassengerReservationStatus.CHECKED_IN);
 
+        PassengerReservationEntity pr = reservation.getPassengerReservations().get(0);
+        BoardingPassEntity boardingPass = new BoardingPassEntity(pr, UUID.randomUUID());
+
         given(passengerService.getPassengerEntityByIdentificationNumber("123", "CO")).willReturn(passenger);
         given(reservationQueryService.getReservationEntityByNumber("ABC123")).willReturn(reservation);
+        given(flightQueryService.getFlightEntityWithLock(5L)).willReturn(flight);
         given(passengerReservationRepository.findAllByFlight(flight)).willReturn(List.of());
+        given(boardingPassCreationService.createBoardingPass(100L)).willReturn(boardingPass);
         given(passengerReservationMapper.toResponseDto(any(PassengerReservationEntity.class))).willReturn(response);
 
         ResponsePassengerReservationDto result = checkInService.checkInByIdentificationNumber("ABC123", "contact@test.com", "123", "CO", 25);
 
         assertThat(result).isEqualTo(response);
-        assertThat(reservation.getPassengerReservations().get(0).getStatus()).isEqualTo(PassengerReservationStatus.CHECKED_IN);
-        assertThat(reservation.getPassengerReservations().get(0).getSeatNumber()).isEqualTo(25);
+        assertThat(pr.getStatus()).isEqualTo(PassengerReservationStatus.CHECKED_IN);
+        assertThat(pr.getSeatNumber()).isEqualTo(25);
+        assertThat(boardingPass.getEmailedAt()).isNotNull();
+
+        InOrder order = inOrder(flightQueryService, passengerReservationRepository);
+        order.verify(flightQueryService).getFlightEntityWithLock(5L);
+        order.verify(passengerReservationRepository).findAllByFlight(flight);
+
         verify(passengerService).getPassengerEntityByIdentificationNumber("123", "CO");
         verify(reservationAccessService).getReservationByNumberAndContactEmail("ABC123", "contact@test.com");
         verify(reservationQueryService).getReservationEntityByNumber("ABC123");
-        verify(passengerReservationMapper).toResponseDto(reservation.getPassengerReservations().get(0));
+        verify(boardingPassCreationService).createBoardingPass(100L);
+        verify(boardingEmailService).generateAndSendBoardingPassEmail(100L);
+        verify(passengerReservationMapper).toResponseDto(pr);
     }
 
     @DisplayName("Should check in first class passenger providing a first class seat")
@@ -119,10 +142,14 @@ public class CheckInServiceTest {
         ReservationEntity reservation = createReservationWithPassenger(passenger, flight, SeatClass.FIRST_CLASS);
         // Seat 5 is valid for first class (range 1-20)
         ResponsePassengerReservationDto response = new ResponsePassengerReservationDto(null, null, 5, null, SeatClass.FIRST_CLASS, PassengerReservationStatus.CHECKED_IN);
+        PassengerReservationEntity pr = reservation.getPassengerReservations().get(0);
+        BoardingPassEntity boardingPass = new BoardingPassEntity(pr, UUID.randomUUID());
 
         given(passengerService.getPassengerEntityByIdentificationNumber("123", "CO")).willReturn(passenger);
         given(reservationQueryService.getReservationEntityByNumber("ABC123")).willReturn(reservation);
+        given(flightQueryService.getFlightEntityWithLock(5L)).willReturn(flight);
         given(passengerReservationRepository.findAllByFlight(flight)).willReturn(List.of());
+        given(boardingPassCreationService.createBoardingPass(100L)).willReturn(boardingPass);
         given(passengerReservationMapper.toResponseDto(any(PassengerReservationEntity.class))).willReturn(response);
 
         ResponsePassengerReservationDto result = checkInService.checkInByIdentificationNumber("ABC123", "contact@test.com", "123", "CO", 5);
@@ -140,6 +167,7 @@ public class CheckInServiceTest {
 
         given(passengerService.getPassengerEntityByIdentificationNumber("123", "CO")).willReturn(passenger);
         given(reservationQueryService.getReservationEntityByNumber("ABC123")).willReturn(reservation);
+        given(flightQueryService.getFlightEntityWithLock(5L)).willReturn(flight);
         given(passengerReservationRepository.findAllByFlight(flight)).willReturn(List.of());
 
         // Seat 5 is a first class seat (range 1-20), not valid for economy (range 21-120)
@@ -155,6 +183,7 @@ public class CheckInServiceTest {
         ReservationEntity reservation = createReservationWithPassenger(passenger, flight, SeatClass.ECONOMY);
 
         given(reservationQueryService.getReservationEntityByNumber("ABC123")).willReturn(reservation);
+        given(flightQueryService.getFlightEntityWithLock(5L)).willReturn(flight);
         given(passengerReservationRepository.findAllByFlight(flight)).willReturn(List.of());
 
         PassengerReservationEntity result = checkInService.checkIn("ABC123", passenger, null);
@@ -176,6 +205,7 @@ public class CheckInServiceTest {
         ReservationEntity reservation = createReservationWithPassenger(passenger, flight, SeatClass.FIRST_CLASS);
 
         given(reservationQueryService.getReservationEntityByNumber("ABC123")).willReturn(reservation);
+        given(flightQueryService.getFlightEntityWithLock(5L)).willReturn(flight);
         given(passengerReservationRepository.findAllByFlight(flight)).willReturn(List.of());
 
         PassengerReservationEntity result = checkInService.checkIn("ABC123", passenger, null);
@@ -197,6 +227,7 @@ public class CheckInServiceTest {
 
         given(passengerService.getPassengerEntityByIdentificationNumber("123", "CO")).willReturn(passenger);
         given(reservationQueryService.getReservationEntityByNumber("ABC123")).willReturn(reservation);
+        given(flightQueryService.getFlightEntityWithLock(5L)).willReturn(flight);
 
         assertThrows(InvalidCheckInPassengerReservationStatusException.class,
                 () -> checkInService.checkInByIdentificationNumber("ABC123", "contact@test.com", "123", "CO", 25));
@@ -219,5 +250,24 @@ public class CheckInServiceTest {
         assertThat(result).hasSize(1);
         assertThat(result.get(0)).isSameAs(pr);
         verify(passengerReservationRepository).findAllByFlight(flight);
+    }
+
+    @DisplayName("Should not publish boarding pass event when boarding pass creation fails")
+    @Test
+    void shouldNotPublishEvent_whenCreateBoardingPassFails() {
+        PassengerEntity passenger = createPassenger("123");
+        FlightEntity flight = createFlight(FlightStatus.CHECK_IN_AVAILABLE);
+        ReservationEntity reservation = createReservationWithPassenger(passenger, flight, SeatClass.ECONOMY);
+
+        given(passengerService.getPassengerEntityByIdentificationNumber("123", "CO")).willReturn(passenger);
+        given(reservationQueryService.getReservationEntityByNumber("ABC123")).willReturn(reservation);
+        given(flightQueryService.getFlightEntityWithLock(5L)).willReturn(flight);
+        given(passengerReservationRepository.findAllByFlight(flight)).willReturn(List.of());
+        given(boardingPassCreationService.createBoardingPass(100L)).willThrow(new RuntimeException("DB error"));
+
+        assertThrows(RuntimeException.class,
+                () -> checkInService.checkInByIdentificationNumber("ABC123", "contact@test.com", "123", "CO", 25));
+
+        verify(boardingEmailService, never()).generateAndSendBoardingPassEmail(any());
     }
 }
