@@ -10,26 +10,36 @@ import com.resend.services.emails.model.CreateEmailOptions;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.util.Base64;
 
 @Service("resendEmailService")
+@ConditionalOnProperty(name = "app.mail.provider", havingValue = "resend")
 @RequiredArgsConstructor
 @Slf4j
 public class ResendEmailService implements EmailService {
 
     private final Resend resend;
 
-    @Value("${mail.from-name}")
-    private String from;
+    @Value("${mail.from-address:noreply@falconbooking.org}")
+    private String fromAddress;
+
+    @Value("${mail.from-name:Falcon Booking}")
+    private String fromName;
 
     @Override
+    @Async("emailExecutor")
     public void send(EmailRequest request) {
 
         try {
+            String formattedFrom = (fromName != null && !fromName.isBlank())
+                    ? fromName + " <" + fromAddress + ">"
+                    : fromAddress;
             CreateEmailOptions.Builder builder = CreateEmailOptions.builder()
-                    .from(from)
+                    .from(formattedFrom)
                     .to(request.to())
                     .subject(request.subject())
                     .html(request.body());

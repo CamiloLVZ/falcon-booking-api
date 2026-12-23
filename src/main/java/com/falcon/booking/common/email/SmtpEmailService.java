@@ -8,6 +8,7 @@ import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
@@ -18,12 +19,13 @@ import java.nio.charset.StandardCharsets;
 
 @Slf4j
 @Service("smtpEmailService")
+@ConditionalOnProperty(name = "app.mail.provider", havingValue = "smtp", matchIfMissing = true)
 public class SmtpEmailService implements EmailService {
 
     @Value("${spring.mail.username}")
     private String from;
 
-    @Value("${mail.from-name:Falcon Airlines}")
+    @Value("${mail.from-name:Falcon Booking}")
     private String fromName;
 
     private final JavaMailSender mailSender;

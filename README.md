@@ -133,26 +133,34 @@ The project uses **GitHub Actions** to automate the delivery pipeline.
 
 ### Environment Variables
 
-Set the following variables before starting the application or container:
+Set the following variables before starting the application or container (see [`.env.example`](.env.example) for a documented template):
 
 ```bash
-# Database
+# Database (required)
 DB_URL=jdbc:postgresql://localhost:5432/falcon_booking
 DB_USER=your_db_user
 DB_PASSWORD=your_db_password
 
-# Base URL for external links (boarding pass validation, email links)
-APP_BASE_URL=http://localhost:8080
+# Security / JWT & Admin Bootstrap
+JWT_SECRET_KEY=changeme-generate-a-secure-secret-at-least-32-chars
+ADMIN_EMAIL=admin@falcon.com
+ADMIN_PASSWORD=admin123
 
-# CORS - frontend origins allowed to access the API
+# Base URL & CORS
+APP_BASE_URL=http://localhost:8080
 CORS_ALLOWED_ORIGINS=http://localhost:3000
 
-# Email (SMTP)
-MAIL_USERNAME=your_email@example.com
-MAIL_PASSWORD=your_app_password
+# Email provider: smtp (default) | resend
+MAIL_PROVIDER=smtp
+MAIL_FROM_NAME=Falcon Booking
 
-# Email (Resend API - used in production)
+# Email - SMTP (used when MAIL_PROVIDER=smtp)
+MAIL_USERNAME=your_email@gmail.com
+MAIL_PASSWORD=your_gmail_app_password
+
+# Email - Resend API (used when MAIL_PROVIDER=resend)
 RESEND_API_KEY=your_resend_api_key
+MAIL_FROM_ADDRESS=noreply@falconbooking.org
 ```
 
 ### Business Configuration
@@ -222,11 +230,13 @@ docker run --rm -p 8080:8080 \
   -e DB_URL=jdbc:postgresql://host.docker.internal:5432/falcon_booking \
   -e DB_USER=your_db_user \
   -e DB_PASSWORD=your_db_password \
+  -e JWT_SECRET_KEY=changeme-generate-a-secure-secret-at-least-32-chars \
   -e APP_BASE_URL=http://localhost:8080 \
   -e CORS_ALLOWED_ORIGINS=http://localhost:3000 \
-  -e MAIL_USERNAME=your_email@example.com \
-  -e MAIL_PASSWORD=your_app_password \
-  -e RESEND_API_KEY=your_resend_api_key \
+  -e MAIL_PROVIDER=smtp \
+  -e MAIL_FROM_NAME="Falcon Booking" \
+  -e MAIL_USERNAME=your_email@gmail.com \
+  -e MAIL_PASSWORD=your_gmail_app_password \
   falcon-booking-api
 ```
 
