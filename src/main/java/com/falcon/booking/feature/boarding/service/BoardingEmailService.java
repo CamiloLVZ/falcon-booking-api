@@ -16,7 +16,6 @@ import com.falcon.booking.persistence.entity.PassengerReservationEntity;
 import com.falcon.booking.persistence.repository.BoardingPassRepository;
 import com.falcon.booking.persistence.repository.PassengerReservationRepository;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,7 +40,7 @@ public class BoardingEmailService {
     public BoardingEmailService(PassengerReservationRepository passengerReservationRepository,
                                 BoardingPassRepository boardingPassRepository,
                                 BoardingPassPdfGenerator boardingPassPdfGenerator,
-                                @Qualifier("resendEmailService") EmailService emailService,
+                                EmailService emailService,
                                 EmailTemplateService emailTemplateService,
                                 ResourceService resourceService) {
         this.passengerReservationRepository = passengerReservationRepository;

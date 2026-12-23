@@ -31,7 +31,6 @@ import com.falcon.booking.common.email.dto.EmailInlineImage;
 import com.falcon.booking.common.email.dto.EmailRequest;
 import com.falcon.booking.common.email.template.EmailTemplateService;
 import com.falcon.booking.feature.boarding.resources.ResourceService;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.annotation.Async;
 
 import java.math.BigDecimal;
@@ -70,7 +69,7 @@ public class ReservationCommandService {
                                      ReservationQueryService reservationQueryService,
                                      ReservationAccessService reservationAccessService,
                                      ReservationNumberGenerator reservationNumberGenerator,
-                                     @Qualifier("resendEmailService") EmailService emailService,
+                                     EmailService emailService,
                                      EmailTemplateService emailTemplateService,
                                      ResourceService resourceService) {
         this.reservationRepository = reservationRepository;
