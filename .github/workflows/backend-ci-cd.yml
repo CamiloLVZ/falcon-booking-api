@@ -1,0 +1,205 @@
+name: Backend CI/CD
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+    branches:
+      - main
+      - develop
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+  AWS_REGION: us-east-2
+  ECR_REPOSITORY: falcon-booking-api
+  AWS_ROLE_ARN: arn:aws:iam::485106655804:role/falcon-github-ecr-role
+  EC2_INSTANCE_ID: i-082daa412b090814a
+
+jobs:
+  quality:
+    name: Quality Assurance
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      pull-requests: write
+
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+
+      - name: Grant execute permission to Maven Wrapper
+        run: chmod +x mvnw
+
+      - name: Cache SonarCloud packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar
+          restore-keys: ${{ runner.os }}-sonar
+
+      - name: Run tests and generate JaCoCo report
+        run: ./mvnw clean verify
+
+      - name: SonarCloud Scan
+        run: >
+          ./mvnw sonar:sonar
+          -Dsonar.token=$SONAR_TOKEN
+
+  build-and-push:
+    name: Build and Push Docker Image (GHCR & ECR)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: quality
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+
+    outputs:
+      ecr_registry: ${{ steps.login-ecr.outputs.registry }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+            ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}
+          tags: |
+            type=sha,format=long,prefix=
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push Docker image to GHCR and ECR
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  deploy:
+    name: Deploy to AWS EC2 and Render
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build-and-push
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Deploy new image to EC2 via SSM
+        env:
+          INSTANCE_ID: ${{ env.EC2_INSTANCE_ID }}
+          ECR_REGISTRY: ${{ needs.build-and-push.outputs.ecr_registry }}
+          IMAGE_URI: ${{ needs.build-and-push.outputs.ecr_registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          PARAMS_JSON=$(jq -n \
+            --arg region "$AWS_REGION" \
+            --arg registry "$ECR_REGISTRY" \
+            --arg image "$IMAGE_URI" \
+            '{commands: [
+              "set -euo pipefail",
+              ("aws ecr get-login-password --region " + $region + " | docker login --username AWS --password-stdin " + $registry),
+              ("docker pull " + $image),
+              "docker stop falcon-api || true",
+              "docker rm falcon-api || true",
+              ("docker run -d --name falcon-api --restart unless-stopped -p 127.0.0.1:8080:8080 --env-file /home/ubuntu/falcon.env --log-driver=awslogs --log-opt awslogs-region=" + $region + " --log-opt awslogs-group=/aws/ec2/falcon-booking --log-opt awslogs-stream=api " + $image),
+              "for i in $(seq 1 30); do if [ \"$(docker inspect -f \"{{.State.Running}}\" falcon-api 2>/dev/null)\" != \"true\" ]; then echo \"Container exited unexpectedly\"; docker logs --tail 50 falcon-api; exit 1; fi; if curl -sf http://127.0.0.1:8080/api/v1/health; then echo \"Application is healthy on port 8080\"; break; fi; if [ \"$i\" -eq 30 ]; then echo \"Application failed health check within 60s\"; docker logs --tail 50 falcon-api; exit 1; fi; sleep 2; done",
+              "docker image prune -f"
+            ]}')
+
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Deploy falcon-booking-api ${{ github.sha }}" \
+            --parameters "$PARAMS_JSON" \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "SSM Command ID: $COMMAND_ID"
+          aws ssm wait command-executed --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID" || true
+
+          STATUS=$(aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$INSTANCE_ID" \
+            --query "Status" \
+            --output text)
+
+          echo "SSM Status: $STATUS"
+          echo "--- StandardOutput ---"
+          aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$INSTANCE_ID" \
+            --query "StandardOutputContent" \
+            --output text
+          echo "--- StandardError ---"
+          aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$INSTANCE_ID" \
+            --query "StandardErrorContent" \
+            --output text
+
+          if [ "$STATUS" != "Success" ]; then
+            echo "SSM deployment failed with status: $STATUS"
+            exit 1
+          fi
+
+      - name: Trigger Render Deploy (backup)
+        if: ${{ !cancelled() }}
+        run: |
+          curl \
+            --fail \
+            --silent \
+            --show-error \
+            -X POST \
+            "${{ secrets.RENDER_DEPLOY_HOOK }}"
