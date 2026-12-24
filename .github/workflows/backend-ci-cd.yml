@@ -148,7 +148,7 @@ jobs:
             --arg registry "$ECR_REGISTRY" \
             --arg image "$IMAGE_URI" \
             '{commands: [
-              "set -euo pipefail",
+              "set -eu",
               ("aws ecr get-login-password --region " + $region + " | docker login --username AWS --password-stdin " + $registry),
               ("docker pull " + $image),
               "docker stop falcon-api || true",
