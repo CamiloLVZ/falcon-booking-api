@@ -1,6 +1,6 @@
 ![Java](https://img.shields.io/badge/Java-21-orange)
 ![Spring Boot](https://img.shields.io/badge/Spring_Boot-3.5-green)
-![Build](https://img.shields.io/github/actions/workflow/status/CamiloLVZ/falcon-booking-api/backend-ci.yml?branch=main)
+![Build](https://img.shields.io/github/actions/workflow/status/CamiloLVZ/falcon-booking-api/backend-ci-cd.yml?branch=main)
 ![Sonar Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=CamiloLVZ_falcon-booking-api&metric=alert_status)
 ![Coverage](https://sonarcloud.io/api/project_badges/measure?project=CamiloLVZ_falcon-booking-api&metric=coverage)
 
@@ -45,7 +45,7 @@ This project is built as a modular monolith utilizing a **Package by Feature** o
 - Dockerized packaging with a multi-stage build for reproducible deployment
 - REST API documented with OpenAPI / Swagger UI
 - Automated tests covering business logic, controller behavior, and application context bootstrapping
-- CI/CD (GitHub Actions): tests run on PRs/pushes; Docker image built and published from `main`; deployment triggered via Render webhook (secret `RENDER_DEPLOY_HOOK`).
+- CI/CD (GitHub Actions): unified workflow (`.github/workflows/backend-ci-cd.yml`) running tests and SonarCloud on PRs/pushes; builds the Docker image once and publishes it to both GitHub Container Registry (GHCR) and AWS ECR from `main`, then deploys to AWS EC2 (via SSM) and Render (backup via `RENDER_DEPLOY_HOOK`).
 
 ---
 
@@ -115,13 +115,12 @@ The project includes an automated quality pipeline focused on code correctness, 
 
 ## CI/CD
 
-The project uses **GitHub Actions** to automate the delivery pipeline.
+The project uses **GitHub Actions** in a single unified workflow (`.github/workflows/backend-ci-cd.yml`) to automate the delivery pipeline:
 
-- Executes unit and integration tests on every push and pull request
-- Generates JaCoCo coverage reports
-- Runs SonarCloud static analysis
-- Builds and publishes the Docker image to GitHub Container Registry on pushes to `main`
-- Triggers automatic deployment through a Render Deploy Hook
+- Executes unit and integration tests (`./mvnw clean verify`) on pushes to `main` and pull requests to `main` / `develop`
+- Generates JaCoCo coverage reports and runs SonarCloud static analysis
+- Builds the Docker image once and publishes it to both **GitHub Container Registry (GHCR)** and **AWS ECR** (authenticated via OIDC) on pushes to `main`
+- Deploys the exact commit image to **AWS EC2** via AWS SSM (verifying container state and HTTP readiness) and triggers a backup deployment on **Render** via `RENDER_DEPLOY_HOOK`
 
 ---
 ## How to Run
