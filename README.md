@@ -123,6 +123,18 @@ The project uses **GitHub Actions** in a single unified workflow (`.github/workf
 - Deploys the exact commit image to **AWS EC2** via AWS SSM (verifying container state and HTTP readiness) and triggers a backup deployment on **Render** via `RENDER_DEPLOY_HOOK`
 
 ---
+
+## Cloud Infrastructure (AWS)
+
+The production platform runs on **AWS (`us-east-2`)**, with core networking, DNS, and edge delivery managed as Infrastructure as Code in [**falcon-infra**](https://github.com/CamiloLVZ/falcon-infra) (Terraform `>= 1.10`, AWS Provider `~> 6.0`, S3 native state locking):
+
+- **Compute & Reverse Proxy:** **Amazon EC2 (`t3.micro`)** running the Dockerized Spring Boot container behind **Caddy** for automatic TLS termination (HTTP/2 & HTTP/3).
+- **Private Database:** **Amazon RDS PostgreSQL 17.7** isolated in a private security group (`falcon-rds-sg`) that accepts port `5432` exclusively from the EC2 security group (`falcon-ec2-sg`).
+- **DNS & Routing:** Cloudflare NS delegation to an **Amazon Route 53** Public Hosted Zone (`api.falconbooking.org` `A` record), while the frontend is delivered via **Amazon CloudFront** (OAC + ACM TLS) backed by a private **S3** bucket.
+- **Zero-Secret Deployments:** GitHub Actions authenticates to AWS via **OIDC** (no static IAM access keys), pushing images to **Amazon ECR** and executing zero-SSH deployments through **AWS Systems Manager (SSM)**.
+- **Observability:** **Amazon CloudWatch Logs** (14-day retention), **CloudWatch Agent** (`mem_used_percent`, `disk_used_percent`), and **Amazon SNS** email alarms.
+
+---
 ## How to Run
 
 ### Prerequisites
@@ -307,16 +319,17 @@ target/site/jacoco/index.html
 
 Interactive API documentation is available through Swagger UI.
 
-### Live Demo & Frontend Client
+### Live Demo & Related Repositories
 
-The complete system is deployed and publicly accessible. You can test the API functionality visually through the Web Frontend application or inspect the API endpoints via Swagger UI:
+The complete system is deployed and publicly accessible. You can test the API functionality visually through the Web Frontend application, inspect the API endpoints via Swagger UI, or explore the companion repositories:
 
 | Resource | Description | Link |
 |---|---|---|
 | **Web Frontend App** | Live application to test booking, flights, and reservations | [falconbooking.org](https://falconbooking.org) / [www.falconbooking.org](https://www.falconbooking.org) |
-| **Frontend Repository** | Source code repository for the Web Frontend client | [github.com/FalconFrontend](https://github.com/FalconFrontend) |
 | **Backend API** | Base URL for the production REST API | [api.falconbooking.org](https://api.falconbooking.org) |
 | **Swagger UI** | Interactive OpenAPI console to test API endpoints | [api.falconbooking.org/api/swagger-ui/index.html](https://api.falconbooking.org/api/swagger-ui/index.html) |
+| **Frontend Repository** | Source code repository for the React/TypeScript Web Frontend | [github.com/CamiloLVZ/FalconFrontend](https://github.com/CamiloLVZ/FalconFrontend) |
+| **Infrastructure (IaC)** | Terraform definitions for AWS networking, DNS, Security Groups, and CloudFront/S3 | [github.com/CamiloLVZ/falcon-infra](https://github.com/CamiloLVZ/falcon-infra) |
 
 ### Preview
 ![Swagger UI Preview](docs/swagger-preview.png)
